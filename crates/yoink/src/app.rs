@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Paste};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Theme};
@@ -436,6 +436,17 @@ impl Yoink {
         self.select(self.selected + PAGE_ROWS, cx);
     }
 
+    /// The input's own paste turns each line break into a space, and a copied
+    /// line that ends in one then matches nothing. `replace` drops them.
+    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        self.search
+            .update(cx, |search, cx| search.replace(text, window, cx));
+    }
+
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         if self.confirming_clear {
             self.confirming_clear = false;
@@ -645,6 +656,7 @@ impl Render for Yoink {
         let palette = Palette::new(cx.theme().mode.is_dark());
         div()
             .key_context(CONTEXT)
+            .capture_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::select_prev))
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::page_prev))
@@ -1454,8 +1466,9 @@ mod tests {
     use std::time::Duration;
 
     use gpui_kit::{
-        AppContext as _, Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Point,
-        TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px,
+        AppContext as _, Bounds, ClipboardItem, Modifiers, MouseButton, MouseDownEvent,
+        MouseUpEvent, Point, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point,
+        px,
     };
     use yoink_clipboard as clipboard;
     use yoink_core::HistoryStore;
@@ -1598,6 +1611,15 @@ mod tests {
         cx.simulate_keystrokes(window, "down shift-delete");
         assert_eq!(titles(cx), ["#ff9900", "git status --short"]);
         assert_eq!(store.lock().unwrap().len().unwrap(), 2);
+
+        cx.write_to_clipboard(ClipboardItem::new_string("git status --short\n".into()));
+        cx.simulate_keystrokes(window, "ctrl-v");
+        assert_eq!(
+            titles(cx),
+            ["git status --short"],
+            "a pasted line matches without its line break"
+        );
+        cx.simulate_keystrokes(window, "escape");
 
         let confirming =
             |cx: &mut TestAppContext| view.read_with(cx, |view, _| view.confirming_clear);

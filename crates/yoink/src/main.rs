@@ -166,7 +166,20 @@ fn run(hidden: bool, socket: &Path, lock: &Path) -> Result<(), Box<dyn std::erro
                 ..Default::default()
             };
             let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| Yoink::new(store, clipboard_tx, x11, !hidden, window, cx))
+                let view = cx.new(|cx| Yoink::new(store, clipboard_tx, x11, !hidden, window, cx));
+                let closing = view.clone();
+                window.on_window_should_close(cx, move |window, cx| {
+                    closing.update(cx, |view, cx| view.hide(window, cx));
+                    false
+                });
+                // GPUI has mapped the window by now, and the task below resumes
+                // later. A hide sent from there leaves the window on screen
+                // until then.
+                view.update(cx, |view, cx| {
+                    let request = if hidden { Request::Hide } else { Request::Show };
+                    view.handle(Message::Request(request), window, cx);
+                });
+                view
             });
             cx.spawn(async move |cx| {
                 let (handle, view) = match opened.await {
@@ -177,19 +190,6 @@ fn run(hidden: bool, socket: &Path, lock: &Path) -> Result<(), Box<dyn std::erro
                         return;
                     }
                 };
-                handle
-                    .update(cx, |_, window, cx| {
-                        let closing = view.clone();
-                        window.on_window_should_close(cx, move |window, cx| {
-                            closing.update(cx, |view, cx| view.hide(window, cx));
-                            false
-                        });
-                        view.update(cx, |view, cx| {
-                            let request = if hidden { Request::Hide } else { Request::Show };
-                            view.handle(Message::Request(request), window, cx);
-                        });
-                    })
-                    .ok();
                 while let Some(message) = inbox.next().await {
                     let view = view.clone();
                     let delivered = handle.update(cx, |_, window, cx| {

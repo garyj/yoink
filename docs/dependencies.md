@@ -1,7 +1,7 @@
 # Dependency review
 
 The release checks use the committed `Cargo.lock`. The supported build
-toolchain is Rust 1.98.0. This is a tested version, not a claim that every
+toolchain is Rust 1.100.0. This is a tested version, not a claim that every
 older Rust toolchain fails.
 
 Compilation and tests do not establish the absence of dependency

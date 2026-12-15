@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Paste};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Theme};
@@ -41,6 +41,9 @@ const PAGE_ROWS: usize = 8;
 const INFO_HEIGHT: f32 = 128.;
 
 const LIST_WIDTH: f32 = 400.;
+/// Stands in for a tab in the search field, which drops tabs. A pasted tab is
+/// part of the text the search has to match.
+const TAB_STAND_IN: &str = "\u{2001}";
 
 pub fn window_size() -> Size<Pixels> {
     size(px(920.), px(540.))
@@ -240,7 +243,7 @@ impl Yoink {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).value().to_string();
+        let query = self.query(cx);
         let thumbs = &mut self.thumbs;
         let result = (|| {
             let store = self.store.lock().unwrap();
@@ -401,7 +404,7 @@ impl Yoink {
                 .detach();
             }
             _ => {
-                let query = self.search.read(cx).value().to_string();
+                let query = self.query(cx);
                 let full = self.store.lock().unwrap().get(id).ok().flatten();
                 let full = full.map(|item| item.text).unwrap_or_default();
                 let chars = full.chars().count();
@@ -434,6 +437,22 @@ impl Yoink {
 
     fn page_next(&mut self, _: &PageNext, _: &mut Window, cx: &mut Context<Self>) {
         self.select(self.selected + PAGE_ROWS, cx);
+    }
+
+    /// The input's own paste turns each line break into a space, and a copied
+    /// line that ends in one then matches nothing. `replace` drops them.
+    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let text = text.replace('\t', TAB_STAND_IN);
+        self.search
+            .update(cx, |search, cx| search.replace(text, window, cx));
+    }
+
+    fn query(&self, cx: &App) -> String {
+        self.search.read(cx).value().replace(TAB_STAND_IN, "\t")
     }
 
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
@@ -645,6 +664,7 @@ impl Render for Yoink {
         let palette = Palette::new(cx.theme().mode.is_dark());
         div()
             .key_context(CONTEXT)
+            .capture_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::select_prev))
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::page_prev))
@@ -1453,22 +1473,23 @@ mod tests {
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
-    use gpui::{
-        Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, VisualTestContext, point, px,
+    use gpui_kit::{
+        AppContext as _, Bounds, ClipboardItem, Modifiers, MouseButton, MouseDownEvent,
+        MouseUpEvent, Point, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point,
+        px,
     };
-    use gpui_kit::{AppContext as _, Bounds, Point, TestAppContext, WindowBounds, WindowOptions};
     use yoink_clipboard as clipboard;
     use yoink_core::HistoryStore;
 
     use super::{Message, Yoink, bind_keys, window_size};
     use crate::ipc::Request;
 
-    #[gpui::test]
-    fn search_copy_and_delete(cx: &mut TestAppContext) {
+    #[gpui_kit::test]
+    async fn search_copy_and_delete(cx: &mut TestAppContext) {
         let store = Arc::new(Mutex::new(HistoryStore::open_in_memory().unwrap()));
         {
             let mut store = store.lock().unwrap();
-            store.record_text("git status --short", 1_000).unwrap();
+            store.record_text("git status\t--short", 1_000).unwrap();
             store.record_text("Café notes for Friday", 2_000).unwrap();
             store.record_text("#ff9900", 3_000).unwrap();
         }
@@ -1489,7 +1510,7 @@ mod tests {
             gpui_kit::init(cx);
             bind_keys(cx);
         });
-        let (window, view) = cx.update(|cx| {
+        let opened = cx.update(|cx| {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     Point::default(),
@@ -1497,11 +1518,12 @@ mod tests {
                 ))),
                 ..Default::default()
             };
+            let store = store.clone();
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Yoink::new(store.clone(), clipboard_tx, x11_tx, true, window, cx))
+                cx.new(|cx| Yoink::new(store, clipboard_tx, x11_tx, true, window, cx))
             })
-            .unwrap()
         });
+        let (window, view) = opened.await.unwrap();
         let titles = |cx: &mut TestAppContext| {
             view.read_with(cx, |view, _| {
                 view.rows
@@ -1597,6 +1619,15 @@ mod tests {
         cx.simulate_keystrokes(window, "down shift-delete");
         assert_eq!(titles(cx), ["#ff9900", "git status --short"]);
         assert_eq!(store.lock().unwrap().len().unwrap(), 2);
+
+        cx.write_to_clipboard(ClipboardItem::new_string("git status\t--short\n".into()));
+        cx.simulate_keystrokes(window, "ctrl-v");
+        assert_eq!(
+            titles(cx),
+            ["git status --short"],
+            "a pasted line matches with its tab and without its line break"
+        );
+        cx.simulate_keystrokes(window, "escape");
 
         let confirming =
             |cx: &mut TestAppContext| view.read_with(cx, |view, _| view.confirming_clear);

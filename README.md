@@ -188,7 +188,7 @@ ownership changes, rather than repeatedly decoding an unchanged clipboard.
 ## Build from source
 
 Install Rust through [rustup](https://rustup.rs), which reads the pinned
-`rust-toolchain.toml`. The tested toolchain is Rust 1.98.0.
+`rust-toolchain.toml`. The tested toolchain is Rust 1.100.0.
 
 On Ubuntu or Debian derivatives, install the build libraries, then build:
 

@@ -2,7 +2,7 @@
 name = "yoink-clipboard"
 version = "0.3.1"
 license = "GPL-3.0-or-later"
-rust-version = "1.98"
+rust-version = "1.100"
 edition = "2024"
 
 [dependencies]

@@ -1453,18 +1453,18 @@ mod tests {
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
-    use gpui::{
-        Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, VisualTestContext, point, px,
+    use gpui_kit::{
+        AppContext as _, Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Point,
+        TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point, px,
     };
-    use gpui_kit::{AppContext as _, Bounds, Point, TestAppContext, WindowBounds, WindowOptions};
     use yoink_clipboard as clipboard;
     use yoink_core::HistoryStore;
 
     use super::{Message, Yoink, bind_keys, window_size};
     use crate::ipc::Request;
 
-    #[gpui::test]
-    fn search_copy_and_delete(cx: &mut TestAppContext) {
+    #[gpui_kit::test]
+    async fn search_copy_and_delete(cx: &mut TestAppContext) {
         let store = Arc::new(Mutex::new(HistoryStore::open_in_memory().unwrap()));
         {
             let mut store = store.lock().unwrap();
@@ -1489,7 +1489,7 @@ mod tests {
             gpui_kit::init(cx);
             bind_keys(cx);
         });
-        let (window, view) = cx.update(|cx| {
+        let opened = cx.update(|cx| {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     Point::default(),
@@ -1497,11 +1497,12 @@ mod tests {
                 ))),
                 ..Default::default()
             };
+            let store = store.clone();
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Yoink::new(store.clone(), clipboard_tx, x11_tx, true, window, cx))
+                cx.new(|cx| Yoink::new(store, clipboard_tx, x11_tx, true, window, cx))
             })
-            .unwrap()
         });
+        let (window, view) = opened.await.unwrap();
         let titles = |cx: &mut TestAppContext| {
             view.read_with(cx, |view, _| {
                 view.rows

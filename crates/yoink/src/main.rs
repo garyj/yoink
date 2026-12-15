@@ -165,31 +165,31 @@ fn run(hidden: bool, socket: &Path, lock: &Path) -> Result<(), Box<dyn std::erro
                 window_min_size: Some(size(px(560.), px(360.))),
                 ..Default::default()
             };
-            let opened = gpui_kit::open_window(options, cx, |window, cx| {
+            let opened = gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| Yoink::new(store, clipboard_tx, x11, !hidden, window, cx))
             });
-            let (handle, view) = match opened {
-                Ok(opened) => opened,
-                Err(error) => {
-                    eprintln!("yoink: cannot open the window: {error}");
-                    cx.quit();
-                    return;
-                }
-            };
-            handle
-                .update(cx, |_, window, cx| {
-                    let closing = view.clone();
-                    window.on_window_should_close(cx, move |window, cx| {
-                        closing.update(cx, |view, cx| view.hide(window, cx));
-                        false
-                    });
-                    view.update(cx, |view, cx| {
-                        let request = if hidden { Request::Hide } else { Request::Show };
-                        view.handle(Message::Request(request), window, cx);
-                    });
-                })
-                .ok();
             cx.spawn(async move |cx| {
+                let (handle, view) = match opened.await {
+                    Ok(opened) => opened,
+                    Err(error) => {
+                        eprintln!("yoink: cannot open the window: {error}");
+                        cx.update(|cx| cx.quit());
+                        return;
+                    }
+                };
+                handle
+                    .update(cx, |_, window, cx| {
+                        let closing = view.clone();
+                        window.on_window_should_close(cx, move |window, cx| {
+                            closing.update(cx, |view, cx| view.hide(window, cx));
+                            false
+                        });
+                        view.update(cx, |view, cx| {
+                            let request = if hidden { Request::Hide } else { Request::Show };
+                            view.handle(Message::Request(request), window, cx);
+                        });
+                    })
+                    .ok();
                 while let Some(message) = inbox.next().await {
                     let view = view.clone();
                     let delivered = handle.update(cx, |_, window, cx| {

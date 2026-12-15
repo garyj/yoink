@@ -172,9 +172,9 @@ fn run(hidden: bool, socket: &Path, lock: &Path) -> Result<(), Box<dyn std::erro
                     closing.update(cx, |view, cx| view.hide(window, cx));
                     false
                 });
-                // GPUI has mapped the window by now, and the task below resumes
-                // later. A hide sent from there leaves the window on screen
-                // until then.
+                // GPUI has requested the window's map by now, and the task
+                // below resumes later. A hide sent from there leaves the
+                // window on screen until then.
                 view.update(cx, |view, cx| {
                     let request = if hidden { Request::Hide } else { Request::Show };
                     view.handle(Message::Request(request), window, cx);

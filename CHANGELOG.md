@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/garyj/yoink/compare/v0.3.1...v0.3.2) (2026-12-15)
+
+
+### 🧹 Chores
+
+* **deps:** upgrade GPUI Kit to 1.0.0 ([#20](https://github.com/garyj/yoink/issues/20)) ([df7e0b1](https://github.com/garyj/yoink/commit/df7e0b1702aafc3440922905f13f5e944f1ee1ab))
+
 ## [0.3.1](https://github.com/garyj/yoink/compare/v0.3.0...v0.3.1) (2026-11-21)
 
 

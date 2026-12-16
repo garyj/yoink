@@ -8980,7 +8980,7 @@ dependencies = [
 
 [[package]]
 name = "yoink"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "futures",
  "gpui-kit",
@@ -8996,7 +8996,7 @@ dependencies = [
 
 [[package]]
 name = "yoink-clipboard"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "arboard",
  "image",
@@ -9006,7 +9006,7 @@ dependencies = [
 
 [[package]]
 name = "yoink-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "rusqlite",
  "serde",

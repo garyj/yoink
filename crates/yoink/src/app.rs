@@ -3,19 +3,21 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState, Paste};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Theme};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Theme, ThemeMode};
 use gpui_kit::{prelude::*, *};
 use yoink_clipboard as clipboard;
 use yoink_core::{HistoryStore, ItemKind};
 
 use crate::ipc::Request;
 use crate::text;
+use crate::theme::ThemeChoice;
 use crate::x11;
 use gpui_kit::assets::IconName as Icons;
 
@@ -129,6 +131,8 @@ pub struct Yoink {
     badges_pending: HashSet<i64>,
     shown: bool,
     confirming_clear: bool,
+    theme: ThemeChoice,
+    theme_file: PathBuf,
     error: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
 }
@@ -138,6 +142,7 @@ impl Yoink {
         store: Arc<Mutex<HistoryStore>>,
         clipboard: mpsc::Sender<clipboard::Write>,
         x11: mpsc::Sender<x11::Command>,
+        theme_file: PathBuf,
         shown: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -153,10 +158,12 @@ impl Yoink {
                     this.select(0, cx);
                 }
             }),
-            cx.observe_window_appearance(window, |_, window, cx| {
-                apply_theme(Some(window), cx);
+            cx.observe_window_appearance(window, |this, window, cx| {
+                apply_theme(this.theme, window, cx);
             }),
         ];
+        let theme = ThemeChoice::load(&theme_file);
+        apply_theme(theme, window, cx);
         search.update(cx, |search, cx| search.focus(window, cx));
         let mut this = Self {
             store,
@@ -175,6 +182,8 @@ impl Yoink {
             badges_pending: HashSet::new(),
             shown,
             confirming_clear: false,
+            theme,
+            theme_file,
             error: None,
             _subscriptions: subscriptions,
         };
@@ -546,6 +555,15 @@ impl Yoink {
         self.reload(cx);
         self.select(0, cx);
     }
+
+    fn next_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.theme = self.theme.next();
+        apply_theme(self.theme, window, cx);
+        if let Err(error) = self.theme.save(&self.theme_file) {
+            self.error = Some(format!("Cannot save theme: {error}").into());
+        }
+        cx.notify();
+    }
 }
 
 fn copy_item(
@@ -641,8 +659,12 @@ impl Palette {
     }
 }
 
-pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
-    Theme::sync_system_appearance(window, cx);
+fn apply_theme(choice: ThemeChoice, window: &mut Window, cx: &mut App) {
+    match choice {
+        ThemeChoice::System => Theme::sync_system_appearance(Some(window), cx),
+        ThemeChoice::Light => Theme::change(ThemeMode::Light, Some(window), cx),
+        ThemeChoice::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
+    }
     Theme::update(cx, |theme| {
         let palette = Palette::new(theme.mode.is_dark());
         theme.font_size = px(15.);
@@ -1340,46 +1362,83 @@ impl Yoink {
         let searching = !self.search.read(cx).value().is_empty();
         let has_rows = !self.rows.is_empty();
         footer
-            .when(has_rows, |footer| {
-                footer
-                    .child(hint(&["Enter"], "Copy and hide", true))
-                    .child(hint(&["Ctrl", "Enter"], "Copy", false))
-                    .child(hint(&["↑", "↓"], "Navigate", false))
-                    .child(hint(&["Shift", "Del"], "Delete", false))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .gap_6()
+                    .when(has_rows, |hints| {
+                        hints
+                            .child(hint(&["Enter"], "Copy and hide", true))
+                            .child(hint(&["Ctrl", "Enter"], "Copy", false))
+                            .child(hint(&["↑", "↓"], "Navigate", false))
+                            .child(hint(&["Shift", "Del"], "Delete", false))
+                    })
+                    .child(hint(
+                        &["Esc"],
+                        if searching { "Clear search" } else { "Close" },
+                        !has_rows,
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(self.render_theme_button(palette, cx))
+                    .when(self.total > 0 && !searching, |buttons| {
+                        buttons.child(
+                            div()
+                                .id("clear")
+                                .h(px(30.))
+                                .px_2p5()
+                                .border_1()
+                                .border_color(palette.edge)
+                                .tooltip(|window, cx| {
+                                    Tooltip::new("Delete all history (Ctrl+Shift+Delete)")
+                                        .build(window, cx)
+                                })
+                                .flex()
+                                .items_center()
+                                .rounded(px(6.))
+                                .cursor_pointer()
+                                .gap_1p5()
+                                .text_size(px(13.))
+                                .text_color(palette.text.opacity(0.75))
+                                .hover(move |style| style.text_color(danger).bg(hover))
+                                .child(Icon::new(Icons::Trash).size(px(15.)))
+                                .child("Delete all")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirming_clear = true;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+    }
+
+    fn render_theme_button(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let (text, hover) = (palette.text, palette.hover);
+        div()
+            .id("theme")
+            .size(px(30.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(palette.edge)
+            .cursor_pointer()
+            .text_color(text.opacity(0.75))
+            .hover(move |style| style.text_color(text).bg(hover))
+            .tooltip(move |window, cx| {
+                Tooltip::new(format!("Theme: {}", theme.name())).build(window, cx)
             })
-            .child(hint(
-                &["Esc"],
-                if searching { "Clear search" } else { "Close" },
-                !has_rows,
-            ))
-            .child(div().flex_1())
-            .when(self.total > 0 && !searching, |footer| {
-                footer.child(
-                    div()
-                        .id("clear")
-                        .h(px(30.))
-                        .px_2p5()
-                        .border_1()
-                        .border_color(palette.edge)
-                        .tooltip(|window, cx| {
-                            Tooltip::new("Delete all history (Ctrl+Shift+Delete)").build(window, cx)
-                        })
-                        .flex()
-                        .items_center()
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .gap_1p5()
-                        .text_size(px(13.))
-                        .text_color(palette.text.opacity(0.75))
-                        .hover(move |style| style.text_color(danger).bg(hover))
-                        .child(Icon::new(Icons::Trash).size(px(15.)))
-                        .child("Delete all")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirming_clear = true;
-                            cx.notify();
-                        })),
-                )
-            })
+            .child(Icon::new(theme.icon()).size(px(15.)))
+            .on_click(cx.listener(|this, _, window, cx| this.next_theme(window, cx)))
     }
 }
 
@@ -1470,19 +1529,44 @@ fn human_bytes(bytes: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
     use gpui_kit::{
-        AppContext as _, Bounds, ClipboardItem, Modifiers, MouseButton, MouseDownEvent,
-        MouseUpEvent, Point, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, point,
-        px,
+        AnyWindowHandle, AppContext as _, Bounds, ClipboardItem, Entity, Modifiers, MouseButton,
+        MouseDownEvent, MouseUpEvent, Point, TestAppContext, VisualTestContext, WindowBounds,
+        WindowOptions, point, px,
     };
     use yoink_clipboard as clipboard;
     use yoink_core::HistoryStore;
 
     use super::{Message, Yoink, bind_keys, window_size};
     use crate::ipc::Request;
+    use crate::theme::ThemeChoice;
+    use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
+
+    async fn open(
+        store: Arc<Mutex<HistoryStore>>,
+        clipboard: mpsc::Sender<clipboard::Write>,
+        theme_file: PathBuf,
+        cx: &mut TestAppContext,
+    ) -> (AnyWindowHandle, Entity<Yoink>) {
+        let (x11, _) = mpsc::channel();
+        let opened = cx.update(|cx| {
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Point::default(),
+                    window_size(),
+                ))),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| Yoink::new(store, clipboard, x11, theme_file, true, window, cx))
+            })
+        });
+        opened.await.unwrap()
+    }
 
     #[gpui_kit::test]
     async fn search_copy_and_delete(cx: &mut TestAppContext) {
@@ -1504,26 +1588,14 @@ mod tests {
                 write.reply.send(Ok(())).unwrap();
             }
         });
-        let (x11_tx, _x11_rx) = mpsc::channel();
 
         cx.update(|cx| {
             gpui_kit::init(cx);
             bind_keys(cx);
         });
-        let opened = cx.update(|cx| {
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    Point::default(),
-                    window_size(),
-                ))),
-                ..Default::default()
-            };
-            let store = store.clone();
-            gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Yoink::new(store, clipboard_tx, x11_tx, true, window, cx))
-            })
-        });
-        let (window, view) = opened.await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let theme_file = dir.path().join("theme");
+        let (window, view) = open(store.clone(), clipboard_tx, theme_file, cx).await;
         let titles = |cx: &mut TestAppContext| {
             view.read_with(cx, |view, _| {
                 view.rows
@@ -1642,5 +1714,55 @@ mod tests {
         cx.simulate_keystrokes(window, "shift-enter");
         assert!(store.lock().unwrap().is_empty().unwrap());
         assert!(titles(cx).is_empty());
+    }
+
+    #[gpui_kit::test]
+    async fn theme_button_cycles_and_the_choice_survives_a_restart(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let theme_file = dir.path().join("theme");
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys(cx);
+        });
+        let start = async |cx: &mut TestAppContext| {
+            let store = Arc::new(Mutex::new(HistoryStore::open_in_memory().unwrap()));
+            open(store, mpsc::channel().0, theme_file.clone(), cx).await
+        };
+        let theme = |view: &Entity<Yoink>, cx: &mut TestAppContext| {
+            view.read_with(cx, |view, cx| (view.theme, cx.theme().mode))
+        };
+        // With no history the button is the last thing in the footer.
+        let click = |window, cx: &mut TestAppContext| {
+            VisualTestContext::from_window(window, cx)
+                .simulate_click(point(px(890.), px(516.)), Modifiers::default());
+        };
+
+        // The test desktop is always light.
+        let (window, view) = start(cx).await;
+        assert_eq!(theme(&view, cx), (ThemeChoice::System, ThemeMode::Light));
+        click(window, cx);
+        assert_eq!(theme(&view, cx), (ThemeChoice::Light, ThemeMode::Light));
+        click(window, cx);
+        assert_eq!(theme(&view, cx), (ThemeChoice::Dark, ThemeMode::Dark));
+        cx.simulate_input(window, "a");
+        view.read_with(cx, |view, cx| {
+            assert_eq!(
+                view.search.read(cx).value(),
+                "a",
+                "typing after a click still searches"
+            );
+        });
+
+        cx.update(|cx| Theme::change(ThemeMode::Light, None, cx));
+        let (window, view) = start(cx).await;
+        assert_eq!(theme(&view, cx), (ThemeChoice::Dark, ThemeMode::Dark));
+        click(window, cx);
+        assert_eq!(theme(&view, cx), (ThemeChoice::System, ThemeMode::Light));
+
+        let (_, view) = start(cx).await;
+        assert_eq!(theme(&view, cx), (ThemeChoice::System, ThemeMode::Light));
+        std::fs::write(&theme_file, "purple").unwrap();
+        let (_, view) = start(cx).await;
+        assert_eq!(theme(&view, cx), (ThemeChoice::System, ThemeMode::Light));
     }
 }

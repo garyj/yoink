@@ -8,7 +8,17 @@ use gpui_kit::{AssetSource, Result, SharedString};
 
 icon_assets!(
     Extra,
-    [TextAlignStart, Braces, Link, ClipboardList, SearchX, Trash]
+    [
+        TextAlignStart,
+        Braces,
+        Link,
+        ClipboardList,
+        SearchX,
+        Trash,
+        SunMoon,
+        Sun,
+        Moon
+    ]
 );
 
 pub struct AppAssets;

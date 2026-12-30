@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/garyj/yoink/compare/v0.3.2...v0.4.0) (2026-12-30)
+
+
+### 🥑 Features
+
+* add a light and dark theme switch GH-10 ([#22](https://github.com/garyj/yoink/issues/22)) ([5e20935](https://github.com/garyj/yoink/commit/5e209358398acc3573daff6ee8b87c2df735dfdd))
+
 ## [0.3.2](https://github.com/garyj/yoink/compare/v0.3.1...v0.3.2) (2026-12-15)
 
 

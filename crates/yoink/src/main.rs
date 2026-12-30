@@ -2,6 +2,7 @@ mod app;
 mod assets;
 mod ipc;
 mod text;
+mod theme;
 mod tray;
 mod x11;
 
@@ -139,6 +140,7 @@ fn run(hidden: bool, socket: &Path, lock: &Path) -> Result<(), Box<dyn std::erro
         });
     }
     let x11 = x11::spawn_worker();
+    let theme_file = data_dir.join("theme");
 
     gpui_kit::application()
         .with_assets(assets::AppAssets)
@@ -146,7 +148,6 @@ fn run(hidden: bool, socket: &Path, lock: &Path) -> Result<(), Box<dyn std::erro
         .run(move |cx| {
             gpui_kit::init(cx);
             app::bind_keys(cx);
-            app::apply_theme(None, cx);
             let window_size = app::window_size();
             let options = WindowOptions {
                 // GPUI maps a new window at once. Off screen, that map is never
@@ -166,7 +167,9 @@ fn run(hidden: bool, socket: &Path, lock: &Path) -> Result<(), Box<dyn std::erro
                 ..Default::default()
             };
             let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-                let view = cx.new(|cx| Yoink::new(store, clipboard_tx, x11, !hidden, window, cx));
+                let view = cx.new(|cx| {
+                    Yoink::new(store, clipboard_tx, x11, theme_file, !hidden, window, cx)
+                });
                 let closing = view.clone();
                 window.on_window_should_close(cx, move |window, cx| {
                     closing.update(cx, |view, cx| view.hide(window, cx));

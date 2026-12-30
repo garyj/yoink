@@ -122,7 +122,8 @@ new version does not replace the running process.
 ## Use the window
 
 The window has a list of history items and a preview of the selected item. It
-follows the desktop's light or dark setting.
+follows the desktop's light or dark setting. The theme button at the bottom
+right switches from System to Light to Dark, and yoink remembers your choice.
 
 | Key | Result |
 | --- | --- |
